@@ -103,17 +103,22 @@ conda activate ElderNet
 
 ### Step 1: Download Mobilise-D Dataset
 
-1. Download the dataset from [Zenodo (Record 13899386)](https://zenodo.org/records/13899386)
+> **Use TVS v1.0.2 or newer.** Earlier releases do not contain enough wrist data to run this pipeline.
+> See [Dataset version notes](#dataset-version-notes) below before you start.
+
+1. Download the **Mobilise-D Technical Validation Study (TVS) dataset, v1.0.2** from
+   [Zenodo record 15861907](https://zenodo.org/records/15861907) — the six cohort ZIPs
+   (`CHF.zip`, `COPD.zip`, `HA.zip`, `MS.zip`, `PD.zip`, `PFF.zip`, ~58 GB total)
 2. Extract all cohort folders to a local directory
 
 **Expected directory structure:**
 ```
 <DATA_ROOT>/
 ├── CHF/
-│   ├── 2014/
+│   ├── 5001/                   # anonymized participant ID
 │   │   └── Free-living/
 │   │       └── data.mat
-│   ├── 4023/
+│   ├── 5002/
 │   └── ...
 ├── COPD/
 ├── HA/
@@ -124,18 +129,36 @@ conda activate ElderNet
 
 ### Step 2: Verify Participant Data
 
-The following participant IDs have complete wrist sensor and reference gait data:
+**No participant list is needed.** In TVS v1.0.2 the INDIP wrist unit is present for every participant
+except `CHF5084`, `CHF5086` and `CHF5089`. The parsing script iterates over all participants it finds and
+prints a `[SKIP]` line for any subject without a wrist or lower-back INDIP unit, so you can point it at the
+whole dataset directly.
 
-| Cohort | Participant IDs |
-|--------|-----------------|
-| **CHF** | 2014, 4023, 4025, 4028, 4029, 5003, 5008, 5012, 5015, 5019, 5020 |
-| **COPD** | 1006, 1007, 1012, 1019, 1020, 1021, 1022, 1023, 1024, 1025, 1026, 1027, 1028, 1029, 2010, 2012, 2013 |
-| **HA** | 1001, 1002, 1008, 1010, 1014, 1016, 1017, 1018, 3002, 3003, 3006, 3007, 3008, 3009, 4009, 5000 |
-| **MS** | 2001, 2003, 2005, 2007, 2008, 2011, 3004, 3012, 3014, 4005, 4006, 4008, 4013, 4019 |
-| **PD** | 1003, 1004, 1005, 1009, 1013, 1015, 3010, 3011, 4002, 4003, 4012, 4015, 4016, 4017, 4020 |
-| **PFF** | 5001, 5004, 5005, 5006, 5007, 5009, 5010, 5014, 5016, 5017, 5018 |
+> **Participant IDs**: earlier versions of this README listed the participant IDs used in the paper. Those
+> were the internal Mobilise-D IDs from the pre-release data. Zenodo IDs are *double pseudonymized* and do
+> **not** correspond to them; the ID mapping was destroyed during anonymization and is not recoverable, so
+> those numbers cannot be resolved against the public release. They have been removed to avoid confusion.
+> The participants themselves are the same people — only the labels differ.
 
-> **Note**: Refer to `participant_information.xlsx` in the Zenodo download for demographic details.
+> **Note**: `participant_information.xlsx` (demographics) and the dataset `README.md` are attached to the
+> [v1.0.1 record (13987963)](https://zenodo.org/records/13987963), not to v1.0.2. Download them from there
+> if you need them; use the **v1.0.2** cohort ZIPs for the actual data.
+
+<a id="dataset-version-notes"></a>
+### Dataset version notes (v1.0.0 → v1.0.2)
+
+The paper's analysis predates the public Zenodo release. If you are reproducing it from the released data,
+these differences matter:
+
+| Change in v1.0.2 | Impact on this repository |
+|---|---|
+| INDIP wrist unit added for all participants except `CHF5084`, `CHF5086`, `CHF5089` | **This is why v1.0.2 is required.** v1.0.0/v1.0.1 include the INDIP wrist unit for only a subset of participants, so most subjects yield no data. |
+| All INDIP turning parameters removed (no validated reference definition for turns) | `Turn_Start` / `Turn_End` no longer exist. `MOBILISE_D_parsing.py` now treats them as optional and writes `turn_counts` / `turn_coverages` as `NaN`. These are diagnostic fields only — no training or inference path uses them. |
+| Duplicate `InitialContact_Event` entries removed from the free-living recording, with downstream corrections | Reference stride timings, and therefore the derived labels, can differ slightly from the values used in the paper. |
+| Hallway test for `PD3006` removed (misclassified surface test) | In-lab only; the free-living recording used here is unaffected. |
+| Participant IDs double pseudonymized, mapping destroyed | **The exact train/test split from the paper cannot be reproduced.** `MOBILISE_D_parsing.py` re-derives a cohort-stratified split with `SEED = 42`, but participant assignment will differ, so expect metrics to differ somewhat from the published numbers. |
+
+Full details are in `ChangeLog.txt` on the [v1.0.2 record](https://zenodo.org/records/15861907).
 
 ### Step 3: Run Preprocessing Pipeline
 

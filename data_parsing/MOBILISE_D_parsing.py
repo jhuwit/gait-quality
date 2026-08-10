@@ -4,7 +4,16 @@ Prepare Mobilise-D Dataset for ElderNet Fine-Tuning
 Data hierarchy: <COHORT>/<PARTICIPANT_ID>/Free-living/data.mat
 
 Cohorts: CHF, COPD, HA, PD, PFF, MS
-    Original dataset: https://zenodo.org/records/13899386
+    Dataset: Mobilise-D Technical Validation Study (TVS), Zenodo v1.0.2
+             https://zenodo.org/records/15861907
+
+Use TVS v1.0.2 or newer. Earlier releases (v1.0.0 / v1.0.1) ship the INDIP wrist unit for only a
+subset of participants, so most subjects are skipped here. v1.0.2 added the wrist unit for every
+participant except CHF5084, CHF5086 and CHF5089.
+
+v1.0.2 also removed all INDIP turning parameters (no validated reference definition for turns).
+`turn_counts` / `turn_coverages` are therefore written as NaN when parsing v1.0.2; they are
+diagnostic fields only and are not used for training or inference.
 
 This script extracts wrist and lower-back acceleration data and spatio-temporal gait annotations,
 generating 10-second overlapping windows for downstream model training.
@@ -67,6 +76,17 @@ def _todict(matobj):
 
 def turn_indices(turn_data, fs):
     return np.round(turn_data * fs).astype(int)
+
+def get_turns(bout, fs, window):
+    """Turn counts/coverage for a window, or (nan, nan) when the reference has no turn data.
+
+    TVS v1.0.2 removed all INDIP turning parameters, so Turn_Start/Turn_End are absent there.
+    """
+    starts = getattr(bout, 'Turn_Start', None)
+    ends = getattr(bout, 'Turn_End', None)
+    if starts is None or ends is None:
+        return np.nan, np.nan
+    return count_turns_and_coverage(window, turn_indices(starts, fs), turn_indices(ends, fs))
 
 # -------------------- Gait Metrics --------------------
 
@@ -161,24 +181,41 @@ def stratified_group_train_val_split(groups, cohorts, test_size=0.2, random_stat
 def process_file(cohort, file, acc_all, avg_speeds, avg_lengths, asymmetry, turn_counts,
                  turn_coverages, subjects, bout_ids, cadence, jerk, intensity, norm, reg):
 
+    # Returned unchanged when this subject has to be skipped, so main() can keep unpacking.
+    accumulators = (acc_all, avg_speeds, avg_lengths, asymmetry, turn_counts, turn_coverages,
+                    subjects, bout_ids, cadence, jerk, intensity, norm, reg)
+    subject_id = f"{cohort}_{os.path.basename(os.path.dirname(os.path.dirname(file)))}"
+    n_windows_before = len(subjects)
+
     try:
         data = loadmat(file)['data']
-        wrist = data['TimeMeasure1']['Recording4']['SU_INDIP'].get('LeftWrist') \
-                or data['TimeMeasure1']['Recording4']['SU_INDIP'].get('RightWrist')
+        su_indip = data['TimeMeasure1']['Recording4']['SU_INDIP']
+
+        # Not every participant wore the INDIP wrist unit (e.g. CHF5084/5086/5089 in TVS v1.0.2).
+        wrist = su_indip.get('LeftWrist')
+        if wrist is None:
+            wrist = su_indip.get('RightWrist')
 
         if wrist is None:
-            return
+            print(f"[SKIP] {subject_id}: no INDIP wrist unit")
+            return accumulators
 
         acc, fs = wrist['Acc'], wrist['Fs']['Acc']
-        acc_lb = data['TimeMeasure1']['Recording4']['SU_INDIP']['LowerBack']['Acc']
-        fs_lb = data['TimeMeasure1']['Recording4']['SU_INDIP']['LowerBack']['Fs']['Acc']
+        acc_lb = su_indip['LowerBack']['Acc']
+        fs_lb = su_indip['LowerBack']['Fs']['Acc']
 
         if acc_lb is None:
-            return
+            print(f"[SKIP] {subject_id}: no INDIP lower-back acceleration")
+            return accumulators
 
-        subject_id = f"{cohort}_{os.path.basename(os.path.dirname(os.path.dirname(file)))}"
         win_samples = WIN_LENGTH * fs
-        bouts = data['TimeMeasure1']['Recording4']['Standards']['INDIP']['MicroWB']
+        # A recording with a single micro walking bout squeezes down to a scalar struct.
+        bouts = np.atleast_1d(data['TimeMeasure1']['Recording4']['Standards']['INDIP']['MicroWB'])
+        bouts = [b for b in bouts if b is not None]
+
+        if not bouts:
+            print(f"[SKIP] {subject_id}: no INDIP micro walking bouts")
+            return accumulators
 
         for bout_num, bout in enumerate(bouts):
             try:
@@ -213,7 +250,7 @@ def process_file(cohort, file, acc_all, avg_speeds, avg_lengths, asymmetry, turn
                     mag_lb = np.linalg.norm(acc_lb_win, axis=1)
                     regularity_val = calc_regularity(mag_lb, TARGET_FS)
 
-                    turns, coverage = count_turns_and_coverage(current_window, turn_indices(bout.Turn_Start, fs), turn_indices(bout.Turn_End, fs))
+                    turns, coverage = get_turns(bout, fs, current_window)
 
                     acc_all = np.append(acc_all, acc_win[np.newaxis, :], axis=0)
                     avg_speeds, avg_lengths, asymmetry = np.append(avg_speeds, speed), np.append(avg_lengths, length), np.append(asymmetry, asym)
@@ -223,12 +260,12 @@ def process_file(cohort, file, acc_all, avg_speeds, avg_lengths, asymmetry, turn
                     subjects, bout_ids = np.append(subjects, subject_id), np.append(bout_ids, bout_num)
 
             except Exception as e:
-                print(f"[ERROR] Bout {bout_num}: {e}")
+                print(f"[ERROR] {subject_id} bout {bout_num}: {type(e).__name__}: {e}")
 
-        print(f"[INFO] Processed subject: {subject_id}")
+        print(f"[INFO] Processed subject: {subject_id} ({len(subjects) - n_windows_before} windows)")
 
     except Exception as e:
-        print(f"[ERROR] File {file}: {e}")
+        print(f"[ERROR] File {file}: {type(e).__name__}: {e}")
 
     return acc_all, avg_speeds, avg_lengths, asymmetry, turn_counts, turn_coverages, subjects, bout_ids, cadence, jerk, intensity, norm, reg
 
@@ -241,16 +278,27 @@ def main():
     acc_all = np.empty((0, WIN_LENGTH * TARGET_FS, 3))
     avg_speeds = avg_lengths = asymmetry = turn_coverages = bout_ids = cadence = jerk = intensity = norm = reg = np.empty((0,))
     subjects = []
-    turn_counts = np.empty((0,), dtype=int)
+    # Float, not int: turn data is NaN on TVS v1.0.2, which removed the INDIP turning parameters.
+    turn_counts = np.empty((0,))
 
     for cohort in COHORTS:
         path = os.path.join(INPUT_PATH, cohort)
+        if not os.path.isdir(path):
+            print(f"[SKIP] Cohort folder not found: {path}")
+            continue
         files = [os.path.join(path, f, 'Free-living', 'data.mat') for f in os.listdir(path) if os.path.isdir(os.path.join(path, f))]
 
         for file in files:
             if os.path.isfile(file):
                 acc_all, avg_speeds, avg_lengths, asymmetry, turn_counts, turn_coverages, subjects, bout_ids, cadence, jerk, intensity, norm, reg = \
                     process_file(cohort, file, acc_all, avg_speeds, avg_lengths, asymmetry, turn_counts, turn_coverages, subjects, bout_ids, cadence, jerk, intensity, norm, reg)
+
+    if len(subjects) == 0:
+        sys.exit(f"[FATAL] No windows extracted from {INPUT_PATH}. Check that the cohort folders hold "
+                 f"<COHORT>/<PARTICIPANT_ID>/Free-living/data.mat and that the dataset is TVS v1.0.2 "
+                 f"(https://zenodo.org/records/15861907). Re-read the [ERROR]/[SKIP] lines above.")
+
+    print(f"[INFO] Extracted {len(subjects)} windows from {len(np.unique(subjects))} subjects")
 
     cohorts = np.asarray([s.split('_')[0] for s in subjects])
     train_idx, test_idx = stratified_group_train_val_split(np.array(subjects), cohorts, test_size=TEST_SIZE, random_state=SEED)
