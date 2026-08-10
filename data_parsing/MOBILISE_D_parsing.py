@@ -28,6 +28,12 @@ import os
 import sys
 import argparse
 import pickle
+from pathlib import Path
+
+# Documented invocation is `python data_parsing/MOBILISE_D_parsing.py` from the repo root, which puts
+# data_parsing/ on sys.path rather than the repo root, so regularity.py would not be importable.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
 import numpy as np
 import pandas as pd
 import scipy.io as sio
