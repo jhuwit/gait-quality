@@ -182,16 +182,34 @@ def stratified_group_train_val_split(groups, cohorts, test_size=0.2, random_stat
         val_idx.extend(np.where(np.isin(groups, val_sub))[0])
     return np.array(train_idx), np.array(val_idx)
 
+# -------------------- Accumulation --------------------
+
+# One key per output pickle. Values are collected in plain lists and converted once at the end:
+# growing numpy arrays with np.append inside the window loop reallocates on every window, which is
+# quadratic in the number of windows (~2 min at 10k windows, hours at the full dataset size).
+FIELDS = ("acc", "gait_speed", "gait_length", "asymmetry", "turn_counts", "turn_coverages",
+          "subjects", "bout_id", "cadence", "jerk", "intensity", "norm", "regularity")
+
+def new_accumulator():
+    return {key: [] for key in FIELDS}
+
+def to_array(key, values):
+    if key == "acc":
+        return np.stack(values)
+    arr = np.asarray(values)
+    # Every numeric field used to be seeded from np.empty((0,)), so integers were stored as
+    # float64. Preserve that so downstream consumers see the same dtypes as before.
+    if arr.dtype.kind in "iub":
+        arr = arr.astype(np.float64)
+    return arr
+
 # -------------------- File Processing --------------------
 
-def process_file(cohort, file, acc_all, avg_speeds, avg_lengths, asymmetry, turn_counts,
-                 turn_coverages, subjects, bout_ids, cadence, jerk, intensity, norm, reg):
+def process_file(cohort, file, out):
+    """Append one window per row to the `out` accumulator. Mutates `out` in place."""
 
-    # Returned unchanged when this subject has to be skipped, so main() can keep unpacking.
-    accumulators = (acc_all, avg_speeds, avg_lengths, asymmetry, turn_counts, turn_coverages,
-                    subjects, bout_ids, cadence, jerk, intensity, norm, reg)
     subject_id = f"{cohort}_{os.path.basename(os.path.dirname(os.path.dirname(file)))}"
-    n_windows_before = len(subjects)
+    n_windows_before = len(out["subjects"])
 
     try:
         data = loadmat(file)['data']
@@ -204,7 +222,7 @@ def process_file(cohort, file, acc_all, avg_speeds, avg_lengths, asymmetry, turn
 
         if wrist is None:
             print(f"[SKIP] {subject_id}: no INDIP wrist unit")
-            return accumulators
+            return
 
         acc, fs = wrist['Acc'], wrist['Fs']['Acc']
         acc_lb = su_indip['LowerBack']['Acc']
@@ -212,7 +230,7 @@ def process_file(cohort, file, acc_all, avg_speeds, avg_lengths, asymmetry, turn
 
         if acc_lb is None:
             print(f"[SKIP] {subject_id}: no INDIP lower-back acceleration")
-            return accumulators
+            return
 
         win_samples = WIN_LENGTH * fs
         # A recording with a single micro walking bout squeezes down to a scalar struct.
@@ -221,7 +239,7 @@ def process_file(cohort, file, acc_all, avg_speeds, avg_lengths, asymmetry, turn
 
         if not bouts:
             print(f"[SKIP] {subject_id}: no INDIP micro walking bouts")
-            return accumulators
+            return
 
         for bout_num, bout in enumerate(bouts):
             try:
@@ -258,22 +276,23 @@ def process_file(cohort, file, acc_all, avg_speeds, avg_lengths, asymmetry, turn
 
                     turns, coverage = get_turns(bout, fs, current_window)
 
-                    acc_all = np.append(acc_all, acc_win[np.newaxis, :], axis=0)
-                    avg_speeds, avg_lengths, asymmetry = np.append(avg_speeds, speed), np.append(avg_lengths, length), np.append(asymmetry, asym)
-                    turn_counts, turn_coverages = np.append(turn_counts, turns), np.append(turn_coverages, coverage)
-                    cadence, jerk, intensity, norm = np.append(cadence, cadence_val), np.append(jerk, jerk_val), np.append(intensity, intensity_val), np.append(norm, norm_val)
-                    reg = np.append(reg, regularity_val)
-                    subjects, bout_ids = np.append(subjects, subject_id), np.append(bout_ids, bout_num)
+                    # Staged first so a failure above cannot leave the accumulator ragged.
+                    row = {"acc": acc_win, "gait_speed": speed, "gait_length": length,
+                           "asymmetry": asym, "turn_counts": turns, "turn_coverages": coverage,
+                           "subjects": subject_id, "bout_id": bout_num, "cadence": cadence_val,
+                           "jerk": jerk_val, "intensity": intensity_val, "norm": norm_val,
+                           "regularity": regularity_val}
+                    for key, value in row.items():
+                        out[key].append(value)
 
             except Exception as e:
                 print(f"[ERROR] {subject_id} bout {bout_num}: {type(e).__name__}: {e}")
 
-        print(f"[INFO] Processed subject: {subject_id} ({len(subjects) - n_windows_before} windows)")
+        print(f"[INFO] Processed subject: {subject_id} ({len(out['subjects']) - n_windows_before} windows)")
 
     except Exception as e:
         print(f"[ERROR] File {file}: {type(e).__name__}: {e}")
 
-    return acc_all, avg_speeds, avg_lengths, asymmetry, turn_counts, turn_coverages, subjects, bout_ids, cadence, jerk, intensity, norm, reg
 
 # -------------------- Main Execution --------------------
 
@@ -281,11 +300,7 @@ def main():
     os.makedirs(OUTPUT_PATH_TRAIN, exist_ok=True)
     os.makedirs(OUTPUT_PATH_TEST, exist_ok=True)
 
-    acc_all = np.empty((0, WIN_LENGTH * TARGET_FS, 3))
-    avg_speeds = avg_lengths = asymmetry = turn_coverages = bout_ids = cadence = jerk = intensity = norm = reg = np.empty((0,))
-    subjects = []
-    # Float, not int: turn data is NaN on TVS v1.0.2, which removed the INDIP turning parameters.
-    turn_counts = np.empty((0,))
+    out = new_accumulator()
 
     for cohort in COHORTS:
         path = os.path.join(INPUT_PATH, cohort)
@@ -296,35 +311,25 @@ def main():
 
         for file in files:
             if os.path.isfile(file):
-                acc_all, avg_speeds, avg_lengths, asymmetry, turn_counts, turn_coverages, subjects, bout_ids, cadence, jerk, intensity, norm, reg = \
-                    process_file(cohort, file, acc_all, avg_speeds, avg_lengths, asymmetry, turn_counts, turn_coverages, subjects, bout_ids, cadence, jerk, intensity, norm, reg)
+                process_file(cohort, file, out)
 
-    if len(subjects) == 0:
+    if not out["subjects"]:
         sys.exit(f"[FATAL] No windows extracted from {INPUT_PATH}. Check that the cohort folders hold "
                  f"<COHORT>/<PARTICIPANT_ID>/Free-living/data.mat and that the dataset is TVS v1.0.2 "
                  f"(https://zenodo.org/records/15861907). Re-read the [ERROR]/[SKIP] lines above.")
 
+    lengths = {key: len(values) for key, values in out.items()}
+    if len(set(lengths.values())) != 1:
+        sys.exit(f"[FATAL] Accumulator length mismatch, refusing to write misaligned data: {lengths}")
+
+    subjects = np.asarray(out["subjects"])
     print(f"[INFO] Extracted {len(subjects)} windows from {len(np.unique(subjects))} subjects")
 
     cohorts = np.asarray([s.split('_')[0] for s in subjects])
-    train_idx, test_idx = stratified_group_train_val_split(np.array(subjects), cohorts, test_size=TEST_SIZE, random_state=SEED)
+    train_idx, test_idx = stratified_group_train_val_split(subjects, cohorts, test_size=TEST_SIZE, random_state=SEED)
 
     # Save outputs
-    data_dict = {
-        "gait_speed": avg_speeds,
-        "gait_length": avg_lengths,
-        "acc": acc_all,
-        "subjects": subjects,
-        "turn_counts": turn_counts,
-        "turn_coverages": turn_coverages,
-        "bout_id": bout_ids,
-        "cadence": cadence,
-        "jerk": jerk,
-        "intensity": intensity,
-        "norm": norm,
-        "regularity": reg,
-        "asymmetry": asymmetry,
-    }
+    data_dict = {key: to_array(key, out[key]) for key in FIELDS}
 
     for name, data in data_dict.items():
         with open(os.path.join(OUTPUT_PATH_TRAIN, f"{name}.p"), 'wb') as f:
