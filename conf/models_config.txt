@@ -34,7 +34,9 @@ cadence:
   pretrained: True
   trained_model_path: weights/cadence_weights.pt
   name_start_idx: 1
-  max_mu: 160
+  # cadence_weights.pt was trained with max_mu=150. Using 160 rescales every
+  # prediction by 160/150 (+6.7%) and inflates test MAE from 2.86 to 7.08.
+  max_mu: 150
   max_var: 300
 
 gait_length:
