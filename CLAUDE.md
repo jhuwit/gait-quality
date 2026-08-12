@@ -7,7 +7,7 @@ ElderNet is a deep learning system for gait quality estimation from wrist-worn a
 **Gait metrics estimated:**
 - Gait Speed (0-2 m/s)
 - Stride Length (0-2 m)
-- Cadence (0-160 steps/min)
+- Cadence (0-150 steps/min)
 - Stride Regularity (0-1)
 
 ## Project Structure
@@ -139,7 +139,7 @@ gait_speed:
   max_mu: 2.0  # Output range [0, 2.0] m/s
 
 cadence:
-  max_mu: 160  # Output range [0, 160] steps/min
+  max_mu: 150  # Output range [0, 150] steps/min - must match cadence_weights.pt
   num_layers_regressor: 1
   batch_norm: True
 ```

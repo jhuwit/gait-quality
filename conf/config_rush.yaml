@@ -53,7 +53,7 @@ cadence:
   pretrained: True
   trained_model_path: weights/cadence_weights.pt
   name_start_idx: 1
-  max_mu: 160
+  max_mu: 150  # must match cadence_weights.pt; 160 inflates every prediction by 6.7%
   max_var: 300
 
 gait_length:

@@ -26,4 +26,4 @@ data:
   log_path: outputs/gait_speed/TVS_ElderNet_pretrained_True_data_10_overlap_9Sec/final_training
   overlap: 9Sec
   output_size: 1
-  max_mu: 2 # 2 m/s for speed, 2m for stride length, 160 steps/min for cadence, and 1 for regularity
+  max_mu: 2 # 2 m/s for speed, 2m for stride length, 150 steps/min for cadence, and 1 for regularity
