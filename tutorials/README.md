@@ -132,7 +132,7 @@ it too:
 | Production step | Where | Why |
 |---|---|---|
 | Gravity calibration | actipy | Removes per-device offset/scale drift |
-| Non-wear detection | actipy | Non-wear looks like very regular "gait" to a classifier |
+| Non-wear detection | actipy | Non-wear is not walking, but it is not rest either -- counted as either, it biases daily walking time and activity totals. You cannot tell "did not walk" from "was not wearing it" |
 | Non-wear imputation | `rush_pipeline.py:83` (`imputeMissing`) | Fills gaps with same-time-of-day values so daily totals are not biased |
 | Drop first/last day | `rush_pipeline.py:146` | Partial days distort per-day summaries |
 
