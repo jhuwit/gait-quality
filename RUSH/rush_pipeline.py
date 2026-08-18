@@ -1,3 +1,30 @@
+"""DEPRECATED: superseded by pipelines/rush.py.
+
+This is the pipeline used for the paper. It still runs, and it is kept as the in-repo
+reference implementation until the parity table in docs/rush_parity.md is accepted and a
+full production run has gone through the new path. Do not start new work against it.
+
+Known defects, all fixed in the replacement (see docs/rush_parity.md):
+
+  * merge_gait_bouts raises IndexError when no walking is detected, and the broad
+    `except Exception` below turns that into a silently dropped subject
+  * batch_size = n_windows // 500 is 0 for recordings under ~8.5 minutes, raising
+    ValueError -- also silently dropped
+  * the day-assignment arithmetic divides by zero for recordings under 24 hours
+  * the Axivity .mat reader hardcodes 50 Hz regardless of the file
+  * the Otsu static pre-filter has no absolute bound, so it discards windows that are
+    plainly moving
+"""
+
+import warnings
+
+warnings.warn(
+    "RUSH/rush_pipeline.py is deprecated; use pipelines/rush.py. See its module "
+    "docstring for the defects fixed in the replacement.",
+    DeprecationWarning,
+    stacklevel=2,
+)
+
 import os
 import json
 import re

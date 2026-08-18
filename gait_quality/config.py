@@ -14,7 +14,8 @@ from pathlib import Path
 
 import yaml
 
-DEFAULT_CONFIG = Path(__file__).resolve().parents[1] / "pipelines" / "config.yaml"
+REPO_ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_CONFIG = REPO_ROOT / "pipelines" / "config.yaml"
 
 
 class Config(dict):
@@ -47,7 +48,13 @@ class Config(dict):
 
 
 def load_config(path=None) -> Config:
-    """Load a pipeline config. Defaults to pipelines/config.yaml."""
+    """Load a pipeline config. Defaults to pipelines/config.yaml.
+
+    Checkpoint paths are resolved relative to the repository root rather than the working
+    directory. Writing them relative in the file keeps it readable, but leaving them
+    relative at load time means the config only works when run from one directory -- a
+    trap that has already caught both the test suite and an analysis script.
+    """
     path = Path(path) if path is not None else DEFAULT_CONFIG
     if not path.exists():
         raise FileNotFoundError(f"Config not found: {path}")
@@ -58,7 +65,28 @@ def load_config(path=None) -> Config:
     if not isinstance(raw, dict):
         raise ValueError(f"{path} must contain a YAML mapping, got {type(raw).__name__}")
 
-    return Config(raw)
+    cfg = Config(raw)
+    _resolve_model_paths(cfg, REPO_ROOT)
+    return cfg
+
+
+def _resolve_model_paths(cfg: Config, root: Path) -> None:
+    """Make every relative trained_model_path absolute, anchored at ``root``.
+
+    ``root`` is the repository root, derived from this module's location -- deliberately
+    not from the config file's own path, so a config kept outside pipelines/ still finds
+    the checkpoints in weights/.
+    """
+    models = cfg.get("models") or {}
+    for name, block in models.items():
+        if not hasattr(block, "get"):
+            raise ValueError(
+                f"models.{name} must be a mapping of settings, got "
+                f"{type(block).__name__}: {block!r}"
+            )
+        stored = block.get("trained_model_path")
+        if stored and not Path(stored).is_absolute():
+            block["trained_model_path"] = str((root / stored).resolve())
 
 
 def model_config(cfg: Config, name: str) -> Config:
