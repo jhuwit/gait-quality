@@ -52,6 +52,23 @@ walking bout) and `summary.csv` (one row per recording).
 **[`tutorials/`](tutorials/README.md) explains what the checkpoints expect** and where the
 silent failure modes are -- read it before trusting output from a new data source.
 
+### Check your installation reproduces our numbers
+
+[`examples/`](examples/README.md) holds a 13-minute wrist recording and the outputs it
+produced here, so you can confirm your environment before pointing the pipeline at your
+own data:
+
+```bash
+python -m pipelines.general --input examples/toy_wrist.csv.gz --fs 100 \
+       --device cpu --outdir /tmp/toy      # -> 6 bouts, 7.8 min walking
+
+pytest tests/test_example_reproduction.py -q   # diffs all three outputs, ~15 s
+```
+
+The recording is an excerpt of the Mobilise-D TVS dataset, redistributed under its CC BY
+4.0 licence; `examples/README.md` has the attribution, the reference environment, and what
+the comparison does and does not assert.
+
 ### Supported input formats
 
 | Format | Device | Notes |

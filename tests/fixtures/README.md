@@ -26,16 +26,18 @@ reproduces the md5 above. It requires
 
 ### Is this file committed?
 
-**Decide before publishing.** It is derived from the Mobilise-D Technical Validation Study
-dataset, which carries its own Zenodo terms — separate from this repository's Oxford
-software licence. Committing it redistributes a slice of clinical-study participant data.
-
-`tests/conftest.py` does not assume either answer:
+Currently **no** — it is gitignored. Not because it may not be: the TVS v1.0.2 release
+([10.5281/zenodo.15861907](https://doi.org/10.5281/zenodo.15861907)) is CC BY 4.0, which
+permits redistributing a derived excerpt with attribution, and `examples/toy_wrist.csv.gz`
+is exactly that: a different 13-minute excerpt (samples 6000–84000) of the same `PD4010`
+recording this bout was cut from (samples 390954–553807). Anything an external researcher
+needs a real signal for is served by `examples/`, so this fixture stays local and the
+suite keeps working either way — `tests/conftest.py` does not assume an answer:
 
 1. use `tests/fixtures/real_bout.npy` if present;
 2. otherwise regenerate it from the parsed dataset, if that is present;
 3. otherwise skip the tests that need it.
 
-So the suite works whether the file is committed, generated locally, or absent. If it is
-**not** committed, add `tests/fixtures/real_bout.npy` to `.gitignore`; the tests that use it
-then skip on a fresh clone, and only the synthetic-signal tests run.
+On a fresh clone the tests that use it therefore skip, and only the synthetic-signal ones
+run. To commit it instead, drop its line from `.gitignore` and record the attribution
+alongside the one in `examples/README.md`.

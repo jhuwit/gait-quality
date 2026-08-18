@@ -27,6 +27,11 @@ pipelines/
 ├── rush.py                    # RUSH MAP: subject IDs, resumability, daily PA
 └── config.yaml                # Inference config; max_mu lives here
 
+examples/                      # Committed reproducibility check, redistributed CC BY 4.0
+├── toy_wrist.csv.gz           # 13 min of TVS wrist acc (PD4010), 100 Hz, in g
+├── expected/                  # What pipelines/general.py produced from it, on CPU
+└── make_toy_example.py        # Deterministic regeneration from the TVS download
+
 tests/                         # 250+ tests. Run: pytest tests -q
 ├── fixtures/                  # Synthetic inputs, golden signatures; real_bout.npy is
 │                              #   gitignored (Mobilise-D participant data)
@@ -72,6 +77,10 @@ python -m pipelines.general --input recording.npy --fs 100 --outdir results/
 
 # RUSH MAP (resumable; skips completed subjects)
 python -m pipelines.rush --data-path /path/to/recordings --outdir results/
+
+# Reproducibility check on the committed toy recording -> 6 bouts, 7.8 min walking
+python -m pipelines.general --input examples/toy_wrist.csv.gz --fs 100 --device cpu \
+       --outdir /tmp/toy
 ```
 
 Reading .cwa/.gt3x/.bin needs a Java runtime on PATH -- actipy shells out to it.
