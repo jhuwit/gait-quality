@@ -9,43 +9,78 @@ ElderNet is a deep learning system for gait quality estimation from wrist-worn a
 - Stride Length (0-2 m)
 - Cadence (0-150 steps/min)
 - Stride Regularity (0-1)
+- Step Count (0-25 steps per 10-second window)
 
 ## Project Structure
 
 ```
-conf/                          # Hydra configuration files
-├── augmentation/all.yaml      # Data augmentation settings
-├── dataloader/                # Data loading configs (five_sec, ten_sec)
-├── model/                     # Model configs (ElderNet, resnet, unet)
-├── config_hyp.yaml            # Hyperparameter tuning config
-├── config_final_training.yaml # Final training config
-├── config_inference.yaml      # Inference/testing config
+gait_quality/                  # Device-agnostic core, shared by both pipelines
+├── io/readers.py              # Any input format -> Recording{acc in g, fs, start_time}
+├── config.py                  # Plain YAML config with dot access (pipelines only)
+├── weights.py                 # build_model + strict load_weights (raises on mismatch)
+├── preprocessing.py           # Calibrate, non-wear, resample, validate, impute, trim
+├── detection.py               # Windows -> gait/non-gait -> merged bouts
+└── quality.py                 # Four metrics + step count, per window and per bout
+
+pipelines/
+├── general.py                 # Any device, any study: the supported entry point
+├── rush.py                    # RUSH MAP: subject IDs, resumability, daily PA
+└── config.yaml                # Inference config; max_mu lives here
+
+tests/                         # 250+ tests. Run: pytest tests -q
+├── fixtures/                  # Synthetic inputs, golden signatures; real_bout.npy is
+│                              #   gitignored (Mobilise-D participant data)
+docs/rush_parity.md            # Old vs new RUSH pipeline, measured
+
+conf/                          # Hydra configs -- TRAINING path only
+├── config_hyp.yaml            # Hyperparameter tuning
+├── config_final_training.yaml # Final training
+├── config_inference.yaml      # Inference on labelled windows
+├── config_rush.yaml           # Legacy RUSH pipeline config
 └── models_config.txt          # Best model configs & weight paths
 
-data_parsing/                  # Data preprocessing
-└── MOBILISE_D_parsing.py      # Mobilise-D dataset preparation
-
-RUSH/                          # Daily living analysis
-└── rush_pipeline.py           # RUSH dataset pipeline
+data_parsing/MOBILISE_D_parsing.py   # Mobilise-D dataset preparation
+dataset/                             # PyTorch datasets and augmentations
+RUSH/rush_pipeline.py                # DEPRECATED -- see pipelines/rush.py
 
 weights/                       # Pre-trained model weights
 ├── ssl_ukb_weights.mdl        # UK Biobank SSL pre-trained
 ├── ssl_eldernet_weights.mdl   # ElderNet SSL pre-trained
-├── gait_speed_weights.pt      # Fine-tuned models
-├── gait_length_weights.pt
-├── cadence_weights.pt
-├── gait_detection_weights.pt
-└── regularity_weights.pt
+├── gait_speed_weights.pt      # max_mu 2.0  (m/s)
+├── gait_length_weights.pt     # max_mu 2.0  (m)
+├── cadence_weights.pt         # max_mu 150  (steps/min)
+├── regularity_weights.pt      # max_mu 1.0  (unitless)
+├── step_count_weights.pt      # max_mu 25   (steps per 10 s window)
+└── gait_detection_weights.pt  # 128-d embedding, 2-class
 
 models.py                      # Neural network architectures
-utils.py                       # Utilities, datasets, training helpers
-regularity.py                  # Gait regularity calculation
+utils.py                       # Training utilities, datasets, helpers
+regularity.py                  # Signal-processing gait regularity
 hyperparameter_tuning.py       # Optuna-based hyperparameter optimization
 final_training.py              # Model training with best hyperparameters
-inference.py                   # Model testing/inference
+inference.py                   # Model testing on labelled windows
 ```
 
 ## Commands
+
+### Running the models on data
+
+```bash
+# Any supported device: .cwa .gt3x .bin .mat .npy .csv (+ .gz)
+python -m pipelines.general --input recording.cwa --outdir results/
+python -m pipelines.general --input recording.npy --fs 100 --outdir results/
+
+# RUSH MAP (resumable; skips completed subjects)
+python -m pipelines.rush --data-path /path/to/recordings --outdir results/
+```
+
+Reading .cwa/.gt3x/.bin needs a Java runtime on PATH -- actipy shells out to it.
+
+### Tests
+
+```bash
+pytest tests -q          # ~250 tests; those needing the parsed dataset skip without it
+```
 
 ### Training Pipeline
 
@@ -56,7 +91,7 @@ python hyperparameter_tuning.py
 # 2. Final training with best config
 python final_training.py
 
-# 3. Inference/testing
+# 3. Inference/testing on labelled windows
 python inference.py
 ```
 
@@ -64,17 +99,10 @@ python inference.py
 
 ```bash
 # Prepare Mobilise-D dataset
-python data_parsing/MOBILISE_D_parsing.py
+python data_parsing/MOBILISE_D_parsing.py --input /path/to/data
 ```
 
-### Daily Living Analysis
-
-```bash
-# RUSH dataset analysis
-python RUSH/rush_pipeline.py
-```
-
-### Hydra Configuration Overrides
+### Hydra Configuration Overrides (training only)
 
 ```bash
 python hyperparameter_tuning.py data.labels=gait_speed.p data.cohort=TVS
@@ -89,6 +117,9 @@ python inference.py model.weights_path=outputs/gait_speed/final_model.pt
 - **Optuna 3.6.1** - Hyperparameter optimization
 - **NumPy, SciPy, Pandas** - Scientific computing
 - **scikit-learn** - ML utilities and metrics
+- **actipy** - Device file reading and accelerometer preprocessing (needs a JRE for
+  .cwa/.gt3x/.bin)
+- **pytest** - Test suite
 - **Python 3.10**
 
 ## Code Conventions
@@ -139,10 +170,26 @@ gait_speed:
   max_mu: 2.0  # Output range [0, 2.0] m/s
 
 cadence:
-  max_mu: 150  # Output range [0, 150] steps/min - must match cadence_weights.pt
+  max_mu: 150  # must equal the value cadence_weights.pt was TRAINED with; 160 inflates
+               # every prediction by 6.7%. It is not stored in the checkpoint.
+  num_layers_regressor: 1
+  batch_norm: True
+
+step_count:
+  max_mu: 25   # ditto for step_count_weights.pt. Steps per 10 s window, not per minute
   num_layers_regressor: 1
   batch_norm: True
 ```
+
+**`max_mu` is a hard multiplier, not a hint.** Every regression head ends in
+`max_mu * sigmoid(x)`, and the value lives in config rather than in the checkpoint, so
+nothing validates the two against each other. Two wrong values have shipped. Correlation
+cannot catch this -- Pearson r is scale-invariant -- so `tests/test_metric_accuracy.py`
+asserts absolute error instead, and separately asserts that both historical wrong values
+still breach their thresholds.
+
+`gait_detection` uses a **128-d** embedding (`feature_vector_size: 128`). An earlier
+released checkpoint used 50; the two are not interchangeable.
 
 ### Training Config Defaults
 - Epochs: 100
@@ -157,7 +204,11 @@ cadence:
 2. **Hyperparameter Tuning** - `hyperparameter_tuning.py` runs Optuna with k-fold CV
 3. **Final Training** - `final_training.py` trains on full data with best params
 4. **Inference** - `inference.py` evaluates on test data
-5. **Daily Living** - `rush_pipeline.py` analyzes real-world accelerometer data
+5. **Daily Living** - `pipelines/general.py` for any device, `pipelines/rush.py` for
+   RUSH MAP. Both sit on the `gait_quality` core, so the detection and estimation code
+   is shared and cannot silently diverge -- though their defaults still differ (e.g.
+   `general.py` relaxes wear-time validation for short recordings), so outputs are not
+   guaranteed identical. `RUSH/rush_pipeline.py` is deprecated.
 
 ## License
 

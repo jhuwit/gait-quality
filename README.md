@@ -10,10 +10,65 @@ This repository implements **ElderNet**, a deep learning model for estimating ga
 |--------|-------|-------------|
 | **Gait Speed** | 0-2 m/s | Walking velocity |
 | **Stride Length** | 0-2 m | Distance per stride |
-| **Cadence** | 0-160 steps/min | Stepping rate |
+| **Cadence** | 0-150 steps/min | Stepping rate |
 | **Stride Regularity** | 0-1 | Gait consistency measure |
+| **Step Count** | 0-25 steps / 10 s | Steps per window (x6 for steps/min) |
 
 **Paper**: ["Continuous Assessment of Daily-Living Gait Using Self-Supervised Learning of Wrist-Worn Accelerometer Data"](https://www.nature.com/articles/s41746-026-02528-2)
+
+### What these models assume
+
+Worth reading before pointing them at your data. None of these produce an error when
+violated -- they produce plausible numbers that are wrong.
+
+| Assumption | Why it matters |
+|---|---|
+| **Wrist-worn** | These are wrist models. Waist, ankle and lower-back data are out of distribution; the outputs will look reasonable and will not be trustworthy |
+| **Units of _g_, gravity-calibrated** | At rest the *vector magnitude* is ~1.0 (individual axes depend on orientation and may sit near 0 or -1). If your device reports m/s^2, divide by 9.81 |
+| **Older adults, including impaired gait** | Fine-tuned on Mobilise-D TVS and targeted at RUSH MAP. Expect a systematic shift on young healthy cohorts |
+| **30 Hz, 10-second windows** | Fixed by the architecture. Resampling is handled for you; changing the window length needs retraining |
+| **Gait detection precedes everything** | Quality metrics are only meaningful on detected walking |
+
+If you have reference labels, validate on a labelled subset first. The escalation ladder
+when validation shows a shift is: recalibrate the output with a linear correction, then
+fine-tune the head only, then fine-tune end to end.
+
+---
+
+## Quick start
+
+```bash
+pip install -r requirements.txt && pip install -e . --no-deps
+
+# Any supported device, any sampling rate
+python -m pipelines.general --input my_wrist.cwa
+python -m pipelines.general --input my_wrist.npy --fs 100
+python -m pipelines.general --input recordings/ --outdir results/
+```
+
+Outputs `windows.csv` (one row per 10-second walking window), `bouts.csv` (one row per
+walking bout) and `summary.csv` (one row per recording).
+
+**[`tutorials/`](tutorials/README.md) explains what the checkpoints expect** and where the
+silent failure modes are -- read it before trusting output from a new data source.
+
+### Supported input formats
+
+| Format | Device | Notes |
+|---|---|---|
+| `.cwa`, `.cwa.gz` | Axivity AX3/AX6 | via actipy; **needs a Java runtime on PATH** |
+| `.gt3x`, `.gt3x.gz` | ActiGraph | via actipy; **needs a Java runtime on PATH** |
+| `.bin`, `.bin.gz` | GENEActiv | via actipy; **needs a Java runtime on PATH** |
+| `.mat` | RUSH MATLAB exports | Layout detected from file contents, not the filename |
+| `.npy` | Any, as an `(N, 3)` array | Pass `--fs` |
+| `.csv`, `.csv.gz` | Any, with `x,y,z` columns | Pass `--fs`, or include a `time` / `timestamp` / `datetime` column that pandas can parse, in which case the rate is inferred from it |
+
+The three device binaries are decoded by [actipy](https://github.com/OxWearables/actipy),
+which shells out to a Java parser -- so a JRE must be on PATH for those, and only those.
+The sampling rate is read from the file rather than assumed.
+
+Adding another device means writing one reader that returns a `Recording`; nothing
+downstream changes. See `gait_quality/io/readers.py`.
 
 ---
 
@@ -69,7 +124,15 @@ Output: Gait Metric Prediction
 | `weights/gait_length_weights.pt` | Fine-tuned stride length model |
 | `weights/cadence_weights.pt` | Fine-tuned cadence model |
 | `weights/regularity_weights.pt` | Fine-tuned stride regularity model |
+| `weights/step_count_weights.pt` | Fine-tuned step count model (`max_mu` 25, steps per 10 s) |
 | `weights/gait_detection_weights.pt` | Fine-tuned gait/non-gait classifier |
+
+> **`max_mu` is not cosmetic.** Every regression head ends in `max_mu * sigmoid(x)`, so it
+> is a hard multiplier on every prediction, and it lives in config rather than in the
+> checkpoint. Two wrong values have shipped historically (cadence 160 instead of 150, step
+> count 30 instead of 25); each inflated every prediction while leaving correlation
+> untouched, which is why only absolute error catches it.
+> `tests/test_metric_accuracy.py` now guards this.
 
 ---
 
@@ -86,7 +149,25 @@ Output: Gait Metric Prediction
 git clone https://github.com/<username>/gait-quality.git
 cd gait-quality
 pip install -r requirements.txt
+pip install -e . --no-deps        # makes gait_quality/ and pipelines/ importable
 ```
+
+`--no-deps` is deliberate: the pinned scientific stack is installed by the line above, and
+letting pip re-resolve torch inside a working CUDA environment is an easy way to break it.
+
+Verify the install:
+
+```bash
+pytest tests -q
+```
+
+A fresh clone runs ~170 tests with no data at all; the rest need the parsed Mobilise-D
+dataset and skip without it.
+
+> **Reading Axivity `.cwa`, ActiGraph `.gt3x` or GENEActiv `.bin` also needs a Java
+> runtime on PATH.** actipy decodes those three formats by shelling out to a Java parser.
+> Nothing else in the pipeline uses Java, so `.mat`, `.npy` and `.csv` work without it.
+> `java -version` should print something.
 
 ### Option 2: conda
 
@@ -208,7 +289,7 @@ python hyperparameter_tuning.py
 
 # For other metrics, override config:
 python hyperparameter_tuning.py data.labels=gait_length.p data.max_mu=2 data.measure="stride length"
-python hyperparameter_tuning.py data.labels=cadence.p data.max_mu=160 data.measure="cadence"
+python hyperparameter_tuning.py data.labels=cadence.p data.max_mu=150 data.measure="cadence"
 python hyperparameter_tuning.py data.labels=regularity.p data.max_mu=1 data.measure="regularity"
 ```
 
@@ -272,21 +353,27 @@ python inference.py \
 
 ---
 
-## Daily Living Analysis (RUSH Pipeline)
+## Daily Living Analysis
 
-For analyzing real-world wearable data, specify the data paths via command line:
+For most users this is `pipelines/general.py` (see [Quick start](#quick-start)). The RUSH
+MAP study has its own pipeline, which adds the study's filename conventions, per-subject
+output files, resumability across a run of ~1500 recordings, and a daily
+physical-activity stage:
 
 ```bash
-python RUSH/rush_pipeline.py \
-    data.data_path=/path/to/accelerometer/data \
-    data.log_path=/path/to/output \
-    data.output_filename=results.csv \
-    sensor_device=Axivity  # or GENEActive
+python -m pipelines.rush --data-path /path/to/recordings --outdir results/
 ```
 
-**Supported Sensors**:
-- Axivity AX3/AX6 (default)
-- GENEActiv
+A completed subject is skipped on a later run and a failed one is recorded rather than
+retried, so an interrupted run resumes instead of restarting. `--force` and
+`--retry-failed` override that.
+
+> **`RUSH/rush_pipeline.py` is deprecated.** It is the pipeline used for the paper and
+> still runs, but it has five known defects listed in its module docstring -- three of
+> which silently drop a subject from the output rather than reporting an error. It is
+> retained as the reference implementation until the parity comparison in
+> [`docs/rush_parity.md`](docs/rush_parity.md) is complete. Do not start new work
+> against it.
 
 **Output CSV includes**:
 - Daily walking time (minutes)
@@ -303,32 +390,41 @@ python RUSH/rush_pipeline.py \
 
 ```
 gait-quality/
-├── conf/                           # Hydra configuration files
-│   ├── config_hyp.yaml             # Hyperparameter tuning config
-│   ├── config_final_training.yaml  # Final training config
-│   ├── config_inference.yaml       # Inference config
-│   ├── config_rush.yaml            # RUSH pipeline config
-│   ├── models_config.txt           # Best model configurations
-│   ├── model/                      # Model architecture configs
-│   ├── dataloader/                 # Data loading configs
-│   └── augmentation/               # Augmentation configs
+├── gait_quality/                   # Device-agnostic core
+│   ├── io/readers.py               # Every input format -> one Recording contract
+│   ├── config.py                   # YAML config for the pipelines
+│   ├── weights.py                  # Model construction + strict checkpoint loading
+│   ├── preprocessing.py            # Calibrate, non-wear, resample, impute, trim
+│   ├── detection.py                # Windows -> gait -> bouts
+│   └── quality.py                  # The four metrics + step count, per bout
+├── pipelines/
+│   ├── general.py                  # Any device, any study
+│   ├── rush.py                     # RUSH MAP: subject IDs, resumability, daily PA
+│   └── config.yaml                 # Pipeline config (max_mu lives here)
+├── tests/                          # 250+ tests; run with: pytest tests
+├── tutorials/                      # Annotated walkthrough of the inference chain
+├── docs/rush_parity.md             # Old vs new RUSH pipeline, measured
+│
+├── conf/                           # Hydra configs, for the TRAINING path only
 ├── data_parsing/
-│   └── MOBILISE_D_parsing.py       # Preprocessing script
-├── dataset/
-│   ├── dataloader.py               # PyTorch datasets
-│   └── transformations.py          # Data augmentations
-├── RUSH/
-│   └── rush_pipeline.py            # Daily living analysis
+│   └── MOBILISE_D_parsing.py       # Mobilise-D preprocessing
+├── dataset/                        # PyTorch datasets and augmentations
+├── RUSH/rush_pipeline.py           # DEPRECATED, see pipelines/rush.py
 ├── weights/                        # Pre-trained model weights
 ├── models.py                       # Neural network architectures
-├── utils.py                        # Utility functions
+├── utils.py                        # Training utilities
 ├── regularity.py                   # Stride regularity calculation
 ├── hyperparameter_tuning.py        # Optuna-based tuning
 ├── final_training.py               # Final model training
-├── inference.py                    # Model evaluation
+├── inference.py                    # Model evaluation on labelled windows
+├── pyproject.toml                  # Package metadata (no dependencies, by design)
 ├── requirements.txt                # pip dependencies
 └── environment.yml                 # conda environment
 ```
+
+The training scripts keep Hydra; the inference pipelines use the plain YAML in
+`pipelines/config.yaml`. `tests/test_config_agreement.py` fails if the two ever disagree
+about a checkpoint path or a `max_mu`.
 
 ---
 
