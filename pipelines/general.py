@@ -54,10 +54,9 @@ def load_models(cfg, device):
                 # Fatal, unlike the metric models below: without a detector there are no
                 # bouts, and the quality models are only meaningful on detected walking.
                 raise SystemExit(
-                    f"Gait detection checkpoint missing: {path}
-"
-                    f"This one is required -- every other model runs only on the bouts it "
-                    f"finds, so there is nothing to estimate without it."
+                    f"Gait detection checkpoint missing: {path}. This one is required -- "
+                    f"every other model runs only on the bouts it finds, so there is "
+                    f"nothing to estimate without it."
                 )
             logger.warning("%s checkpoint missing (%s); that metric will be blank",
                            name, path)
