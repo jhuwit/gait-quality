@@ -1,0 +1,96 @@
+# Configuration for the inference pipelines (pipelines/general.py, pipelines/rush.py).
+#
+# The model blocks intentionally use the same key names as conf/config_rush.yaml so the
+# two can be compared directly. tests/test_config_agreement.py fails if they drift.
+#
+# max_mu is NOT cosmetic. Every regression head ends in max_mu * sigmoid(x), so it is a
+# hard multiplier on every prediction and must equal the value used at training time. It
+# lives here rather than in the checkpoint, which is how two wrong values shipped
+# (cadence 160 vs 150, step_count 30 vs 25). Do not change one without measuring.
+
+pipeline:
+  resampled_hz: 30            # fixed by the architecture; the models see 300-sample windows
+  window_sec: 10
+  window_overlap_sec: 9       # 1-second stride -> one prediction per second
+  epoch_len: 10               # window length in seconds, as the model constructors call it
+
+  min_bout_duration_sec: 10   # analysis choice, not a model property; lower it for in-lab walks
+  merge_gap_sec: 3
+
+  inference_batch_size: 512   # fixed; never derive it from recording length
+  filter_static_windows: true # Otsu pre-filter: skip windows too still to be gait
+
+  # Preprocessing. detect_nonwear=false skips non-wear flagging, wear-time validation and
+  # imputation, leaving calibrate + resample -- appropriate for short clips.
+  detect_nonwear: true
+  drop_first_last_days: true
+  min_wear_hours: 72          # 3 days
+  require_all_hours: true     # need coverage in every hour of the 24-hour cycle
+  max_gap_minutes: 180        # longer non-wear gaps are not imputed; keep the longest valid segment
+  nonwear_patience: "120m"    # actipy default 90m is too aggressive for older adults at rest
+  nonwear_stdtol: 0.013       # actipy default 0.015
+
+models:
+  gait_detection:
+    net: ElderNet
+    head: fc
+    feature_vector_size: 128
+    output_size: 2
+    is_classification: true
+    pretrained: true
+    trained_model_path: weights/gait_detection_weights.pt
+
+  step_count:
+    net: ElderNet
+    head: fc
+    feature_vector_size: 128
+    is_regression: true
+    num_layers_regressor: 1
+    batch_norm: true
+    max_mu: 25                # steps per 10-second window, not per minute; x6 to compare with cadence
+    pretrained: true
+    trained_model_path: weights/step_count_weights.pt
+
+  gait_speed:
+    net: ElderNet
+    head: fc
+    feature_vector_size: 128
+    is_regression: true
+    num_layers_regressor: 0
+    batch_norm: false
+    max_mu: 2.0               # m/s
+    pretrained: true
+    trained_model_path: weights/gait_speed_weights.pt
+
+  cadence:
+    net: ElderNet
+    head: fc
+    feature_vector_size: 128
+    is_regression: true
+    num_layers_regressor: 1
+    batch_norm: true
+    max_mu: 150               # steps/min
+    pretrained: true
+    trained_model_path: weights/cadence_weights.pt
+
+  gait_length:
+    net: ElderNet
+    head: fc
+    feature_vector_size: 128
+    is_regression: true
+    num_layers_regressor: 1
+    batch_norm: true
+    max_mu: 2.0               # m
+    pretrained: true
+    trained_model_path: weights/gait_length_weights.pt
+
+  regularity:
+    net: ElderNet
+    head: fc
+    feature_vector_size: 128
+    is_regression: true
+    num_layers_regressor: 1
+    batch_norm: false
+    max_mu: 1.0               # unitless, 0-1
+    pretrained: true
+    trained_model_path: weights/regularity_weights.pt

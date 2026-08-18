@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gait-quality"
+version = "0.1.0"
+description = "ElderNet gait quality estimation from wrist-worn accelerometer data"
+requires-python = ">=3.10"
+
+# Dependencies are deliberately NOT declared here.
+#
+# The pinned scientific stack lives in requirements.txt and environment.yml. Declaring it
+# again would make `pip install -e .` try to resolve torch, numpy and scipy inside an
+# environment that already has working, version-matched copies of them -- an easy way to
+# break a CUDA-enabled install. This project table exists only so that `gait_quality.*`
+# and `pipelines.*` are importable; install the dependencies the documented way:
+#
+#     pip install -r requirements.txt          (or)  conda env create -f environment.yml
+#     pip install -e . --no-deps
+
+[tool.setuptools]
+packages = ["gait_quality", "gait_quality.io", "pipelines"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+filterwarnings = [
+    # actipy and google-generativeai pull these in; they are not ours to fix.
+    "ignore::DeprecationWarning",
+    "ignore::FutureWarning",
+]
