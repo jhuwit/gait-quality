@@ -30,3 +30,6 @@ transforms3d==0.4.1
 
 # Accelerometry Processing (for RUSH pipeline)
 actipy
+
+# Testing
+pytest>=7.0
