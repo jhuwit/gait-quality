@@ -24,7 +24,7 @@ step_count:
   batch_norm: True
   pretrained: True
   trained_model_path: weights/step_count_weights.pt
-  max_mu: 30
+  max_mu: 25  # must match step_count_weights.pt; 30 inflates every count by 20%
   max_var: 100
 
 gait_speed:

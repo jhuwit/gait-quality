@@ -244,7 +244,7 @@ Two repository-level things to know:
 - **Step counting is available in `RUSH/rush_pipeline.py`, not here.**
   `weights/step_count_weights.pt` is in the repository (`conf/config_rush.yaml`,
   `step_count` block: `feature_vector_size` 128, `num_layers_regressor` 1,
-  `batch_norm` True, `max_mu` **30**). Note that `max_mu` is steps *per 10-second
+  `batch_norm` True, `max_mu` **25**). Note that `max_mu` is steps *per 10-second
   window*, not per minute — multiply by 6 to compare against cadence. This tutorial
   keeps to the four quality metrics; run the production pipeline if you need step
   counts.
