@@ -1,6 +1,6 @@
 gait_detection:
   net: ElderNet
-  feature_vector_size: 50
+  feature_vector_size: 128
   output_size: 2
   head: fc
   is_classification: True
