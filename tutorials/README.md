@@ -5,9 +5,27 @@ wrist accelerometer recording becomes per-bout gait speed, cadence, stride lengt
 stride regularity.
 
 It is aimed at someone who wants to run the released models on **their own IMU data**
-and needs to know exactly what the checkpoints expect. Everything here is a simplified,
-device-agnostic version of `RUSH/rush_pipeline.py`, which is the pipeline used for the
-paper but is wired to the RUSH MAP file layout.
+and needs to know exactly what the checkpoints expect.
+
+> ### To *run* the models, use the pipeline; read this to *understand* them
+>
+> ```bash
+> python -m pipelines.general --input my_wrist.cwa
+> python -m pipelines.general --input my_wrist.npy --fs 100
+> python -m pipelines.general --input recordings/ --outdir results/
+> ```
+>
+> `pipelines/general.py` is the supported entry point. It reads Axivity `.cwa`,
+> ActiGraph `.gt3x`, GENEActiv `.bin`, MATLAB `.mat`, `.npy` and `.csv` (each also
+> `.gz`), applies the full preprocessing chain — gravity calibration, non-wear
+> detection, imputation, wear-time validation — and writes `windows.csv`, `bouts.csv`
+> and `summary.csv`. Reading the three device binaries needs a **Java runtime on PATH**,
+> which actipy uses to decode them.
+>
+> This tutorial is the annotated version of the same chain, kept because the commentary
+> is the point: it explains what each checkpoint expects and where the silent failures
+> are. The code below is deliberately simplified and does **not** include the
+> preprocessing the pipeline does.
 
 ---
 
@@ -296,7 +314,21 @@ validated against them.
 
 ---
 
-## Map to the production pipeline
+## Map to the pipelines
+
+`pipelines/general.py` is built on the `gait_quality` core, which is where each of these
+steps now lives:
+
+| Tutorial | `gait_quality` core |
+|---|---|
+| `load_acceleration()` | `gait_quality.io.read_recording()` — every format, one contract |
+| `preprocess()` | `gait_quality.preprocessing.preprocess()` — plus calibration checks, wear time, imputation |
+| `make_windows()` / `detect_walking_bouts()` | `gait_quality.detection.find_bouts()` |
+| `estimate_quality()` | `gait_quality.quality.estimate_quality()` |
+| `build_tables()` | `gait_quality.quality.summarise_bouts()` / `summarise_recording()` |
+
+The older `RUSH/rush_pipeline.py` is still present and still runs, but it is wired to the
+RUSH MAP file layout and is being retired in favour of `pipelines/rush.py`:
 
 | Tutorial | `RUSH/rush_pipeline.py` |
 |---|---|

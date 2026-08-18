@@ -105,15 +105,18 @@ def estimate_quality(acc: np.ndarray, bouts, models: dict, cfg, device="cpu",
     if index is not None:
         frame.insert(0, "timestamp", [index[i] for i in starts])
 
-    for name, column in QUALITY_MODELS.items():
-        frame[column] = _predict(models[name], windows, device, batch_size)
-
-    if "step_count" in models:
-        frame["step_count"] = _predict(models["step_count"], windows, device, batch_size)
-    else:
-        frame["step_count"] = np.nan
+    # A model may legitimately be absent -- a checkpoint that was not shipped, or one the
+    # caller chose not to load. Its column is NaN rather than a KeyError, so one missing
+    # metric does not cost the other four.
+    for name, column in list(QUALITY_MODELS.items()) + [("step_count", "step_count")]:
+        if name in models:
+            frame[column] = _predict(models[name], windows, device, batch_size)
+        else:
+            logger.warning("No %s model supplied; %s will be blank.", name, column)
+            frame[column] = np.nan
 
     # 120 * speed / cadence: metres per stride, from two independently trained heads.
+    # NaN when either head is missing, since the comparison against 0 is False for NaN.
     with np.errstate(divide="ignore", invalid="ignore"):
         frame["stride_length_indirect_m"] = np.where(
             frame["cadence_steps_min"] > 0,

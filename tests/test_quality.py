@@ -236,3 +236,30 @@ def test_overlap_not_smaller_than_the_window_is_rejected(models, cfg):
         quality.windows_within_bouts(
             np.zeros((6000, 3)),
             [{"bout_id": 1, "start_sample": 0, "end_sample": 3000}], 300, 0)
+
+
+def test_a_missing_model_blanks_only_its_own_column(models, cfg, real_bout):
+    """load_models() skips checkpoints that are absent; that must not cost the rest.
+
+    Previously estimate_quality indexed models[name] unconditionally, so one missing
+    optional checkpoint raised KeyError and no metric at all was produced.
+    """
+    partial = {k: v for k, v in models.items() if k != "regularity"}
+    bouts = [{"bout_id": 1, "start_sample": 0, "end_sample": 3000}]
+
+    frame = quality.estimate_quality(real_bout, bouts, partial, cfg.pipeline, device="cpu")
+
+    assert frame["regularity_eldernet"].isna().all()
+    assert frame["gait_speed_m_s"].notna().all()
+    assert frame["cadence_steps_min"].notna().all()
+    assert frame["stride_length_indirect_m"].notna().all()
+
+
+def test_missing_speed_model_blanks_the_indirect_stride_length(models, cfg, real_bout):
+    partial = {k: v for k, v in models.items() if k != "gait_speed"}
+    bouts = [{"bout_id": 1, "start_sample": 0, "end_sample": 3000}]
+
+    frame = quality.estimate_quality(real_bout, bouts, partial, cfg.pipeline, device="cpu")
+    assert frame["gait_speed_m_s"].isna().all()
+    assert frame["stride_length_indirect_m"].isna().all()
+    assert frame["stride_length_m"].notna().all()

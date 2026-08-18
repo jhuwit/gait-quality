@@ -269,7 +269,16 @@ def preprocess(recording, cfg=None, **overrides):
                             max_gap_minutes=settings["max_gap_minutes"])
 
     if settings["drop_first_last_days"]:
-        df = drop_edge_days(df, "both")
+        # Trimming the first and last calendar day removes partial days, but on a
+        # recording spanning fewer than three days it removes everything. That is a
+        # sensible default for week-long free-living data and a silent annihilation of a
+        # short clip, so only trim when there is a middle to keep.
+        n_days = len(set(df.index.date))
+        if n_days >= 3:
+            df = drop_edge_days(df, "both")
+        else:
+            logger.info("Recording spans %d calendar day(s); not trimming edge days, "
+                        "which would leave nothing.", n_days)
 
     if len(df) == 0:
         logger.warning("No data remaining after preprocessing")
