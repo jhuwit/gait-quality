@@ -19,6 +19,10 @@ pipeline:
 
   inference_batch_size: 512   # fixed; never derive it from recording length
   filter_static_windows: true # Otsu pre-filter: skip windows too still to be gait
+  # Cap on the Otsu threshold, in g^2 (0.013^2, actipy's stationary std tolerance).
+  # Otsu always finds a split even when there is no static mode; on a mostly-walking
+  # recording that discards real gait. See gait_quality/detection.py.
+  static_variance_ceiling: 0.000169
 
   # Preprocessing. detect_nonwear=false skips non-wear flagging, wear-time validation and
   # imputation, leaving calibrate + resample -- appropriate for short clips.
