@@ -44,6 +44,21 @@ The range was chosen for its mix, not for clean gait: it contains ten INDIP refe
 walking bouts separated by real non-walking, so bout detection has to do actual work. A
 slice of continuous walking would pass a broken bout merger.
 
+**The source recording is the published one, not a pre-release copy.** `PD.zip` in the
+Zenodo record stores `PD/4010/Free-living/data.mat` as 501771931 bytes with CRC32
+`6d38b60f`, and the file this excerpt was cut from matches both. Check your own download
+without unzipping 9.6 GB:
+
+```python
+import zipfile
+info = zipfile.ZipFile("PD.zip").getinfo("PD/4010/Free-living/data.mat")
+print(info.file_size, format(info.CRC, "08x"))   # 501771931 6d38b60f
+```
+
+This matters because participant IDs were re-pseudonymized for the public release: the
+paper's analysis predates it, and the ID mapping was destroyed. `PD4010` is a v1.0.2
+identity and means nothing in the earlier data.
+
 **The timestamps are synthetic.** They start at `2020-01-01 00:00:00` and step by 10 ms.
 The real recording date is in the TVS release for anyone who needs it; nothing downstream
 uses it beyond filling `start_time`, and a fixed value keeps that column stable.
