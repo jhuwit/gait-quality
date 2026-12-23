@@ -87,7 +87,11 @@ def impute_missing(data: pd.DataFrame, target_fs: int = 30,
         # transform() passes each column as a Series, then the whole frame; only the
         # Series pass needs handling, and returning None for the frame pass is fine.
         if isinstance(subframe, pd.Series):
-            values = subframe.to_numpy()
+            # An explicit copy: under copy-on-write, which is the default from
+            # pandas 3, to_numpy() may hand back a read-only view of the
+            # original block, and filling it in place raises "assignment
+            # destination is read-only".
+            values = np.array(subframe.to_numpy(), dtype=float, copy=True)
             nan = np.isnan(values)
             if 0 < nan.sum() < len(values):
                 values[nan] = np.nanmean(values)
