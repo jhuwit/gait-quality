@@ -55,9 +55,21 @@ def impute_missing(data: pd.DataFrame, target_fs: int = 30,
     left as NaN, and only the longest contiguous valid segment survives -- a week split by
     a two-day gap is better analysed as its longer half than as a splice of both.
     """
-    step = pd.Timedelta(seconds=1) / target_fs
-    full_range = pd.date_range(data.index[0].floor("D"), data.index[-1].ceil("D"),
-                               freq=step, inclusive="left", name="time")
+    # Build the grid from a period count rather than a freq. 1/target_fs is not a
+    # whole number of nanoseconds (33333333.33... ns at 30 Hz), and
+    # pd.Timedelta(seconds=1) / target_fs truncates it, so date_range accumulates the
+    # lost fraction: at 30 Hz a three-day grid ends 2.6 ms late and carries one extra
+    # sample, and on a microsecond-resolution index (pandas 3) the drift is 0.86 s per
+    # day. Rounding each offset from the exact rate keeps the grid on the second.
+    start = data.index[0].floor("D").as_unit("ns")
+    end = data.index[-1].ceil("D").as_unit("ns")
+    if end == start:
+        end = start + pd.Timedelta(days=1)
+    n_samples = int(round((end - start).total_seconds() * target_fs))
+    offsets = np.round(np.arange(n_samples, dtype=np.float64) * (1e9 / target_fs))
+    full_range = pd.DatetimeIndex(
+        start.asm8 + offsets.astype("int64").astype("timedelta64[ns]"), name="time")
+    data = data.set_axis(data.index.as_unit("ns"))
     data = data.reindex(full_range, method="nearest",
                         tolerance=pd.Timedelta("1m"), limit=1)
 
