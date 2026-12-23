@@ -65,8 +65,13 @@ def make_windows(acc: np.ndarray, window_len: int, step_len: int) -> np.ndarray:
     n_windows = max(0, (len(acc) - window_len) // step_len + 1)
     if n_windows == 0:
         return np.empty((0, window_len, 3))
-    return np.stack([acc[i * step_len: i * step_len + window_len]
-                     for i in range(n_windows)])
+    # A strided view, not a stack of copies. The windows overlap by 9 s in 10,
+    # so materialising them multiplies the signal tenfold: a week at 30 Hz is
+    # 604800 windows of 300x3 float64, i.e. 4.3 GB, against 44 MB for the
+    # recording itself. Callers that need contiguous memory (indexing by a
+    # batch of window numbers, concatenating) already copy what they take.
+    view = np.lib.stride_tricks.sliding_window_view(acc, window_len, axis=0)
+    return view[:n_windows * step_len:step_len].transpose(0, 2, 1)
 
 
 def run_gait_detection(acc: np.ndarray, model, device, window_len: int, step_len: int,
