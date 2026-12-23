@@ -481,3 +481,23 @@ If you use this code or ElderNet in your research, please cite:
 University of Oxford Academic Use License. See [LICENSE.md](LICENSE.md) for details.
 
 Based on [ssl-wearables](https://github.com/OxWearables/ssl-wearables) from OxWearables.
+
+---
+
+## About this fork
+
+`jhuwit/gait-quality` is a fork of
+[`yonbrand/gait-quality`](https://github.com/yonbrand/gait-quality) that exists
+for one reason: to make the upstream code installable as a library, so that the
+R package [`gaitquality`](https://github.com/jhuwit/gaitquality) can obtain it
+at run time with `pip`/`uv` instead of vendoring a copy of it.
+
+The only change is in `pyproject.toml`: the top-level modules `models` and
+`regularity`, and `pipelines/config.yaml`, are now included in a built wheel.
+Upstream declares only the `gait_quality` and `pipelines` packages, which is
+correct for its documented `pip install -e . --no-deps` workflow but leaves a
+non-editable install unable to build a model.
+
+No model code, weights, preprocessing or licence terms are changed. This fork
+remains under the University of Oxford Academic Use Licence (see `LICENSE.md`):
+academic, non-commercial research only.

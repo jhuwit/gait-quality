@@ -696,9 +696,42 @@ class ElderNet(nn.Module):
             return logits
 
 
+def _set_seed_inference(seed=42):
+    """Stand-in for ``utils.set_seed`` for installs without the training stack.
+
+    ``utils`` imports sklearn, pingouin, matplotlib and seaborn at module
+    scope, so a prediction-only environment cannot import it at all. The seeding
+    itself needs nothing beyond random, os, numpy and torch, so it is repeated
+    here verbatim rather than dragging in the training dependencies.
+    """
+    import os
+    import random
+
+    random.seed(seed)
+    os.environ["PYTHONHASHSEED"] = str(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed(seed)
+        torch.cuda.manual_seed_all(seed)
+        os.environ["CUBLAS_WORKSPACE_CONFIG"] = ":4096:8"
+    torch.backends.cudnn.deterministic = True
+    torch.backends.cudnn.benchmark = False
+    if hasattr(torch, "use_deterministic_algorithms"):
+        try:
+            torch.use_deterministic_algorithms(True)
+        except RuntimeError:
+            pass
+
+
 def weight_init(self, mode="fan_out", nonlinearity="relu"):
-    # Import set_seed here to avoid circular import with utils.py
-    from utils import set_seed
+    # Import set_seed here to avoid circular import with utils.py. utils is
+    # absent from a prediction-only install, which is not an error: fall back
+    # to the identical seeding above.
+    try:
+        from utils import set_seed
+    except ImportError:
+        set_seed = _set_seed_inference
     set_seed()
     for m in self.modules():
 

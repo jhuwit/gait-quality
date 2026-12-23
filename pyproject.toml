@@ -20,7 +20,20 @@ requires-python = ">=3.10"
 #     pip install -e . --no-deps
 
 [tool.setuptools]
+# `models` and `regularity` are top-level modules, not packages, but
+# gait_quality.weights does `from models import ElderNet, Resnet` and
+# gait_quality.quality does `from regularity import calc_regularity`, and
+# models.weight_init falls back to its own seeding when utils (which pulls in
+# the training stack) is absent, so utils itself need not be shipped.
+# Without them a non-editable install (`pip install git+...`) imports
+# gait_quality fine and then fails at the first model build.
 packages = ["gait_quality", "gait_quality.io", "pipelines"]
+py-modules = ["models", "regularity"]
+
+[tool.setuptools.package-data]
+# gait_quality.config resolves DEFAULT_CONFIG to <root>/pipelines/config.yaml,
+# which is absent from a wheel unless it is declared as package data.
+pipelines = ["*.yaml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
