@@ -31,6 +31,7 @@ from matplotlib.gridspec import GridSpec
 import seaborn as sns
 
 from models import Resnet, ElderNet
+from seeding import set_seed
 
 verbose = False
 torch_cache_path = Path(__file__).parent / 'torch_hub_cache'
@@ -62,42 +63,6 @@ def _todict(matobj):
 def cleanup_gpu():
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
-
-
-def set_seed(seed=42):
-    """Set seeds for reproducibility across all libraries.
-
-    Args:
-        seed: Random seed value (default: 42)
-    """
-    # Python's built-in random
-    random.seed(seed)
-
-    # Environment variable for hash seed
-    os.environ['PYTHONHASHSEED'] = str(seed)
-
-    # NumPy
-    np.random.seed(seed)
-
-    # PyTorch
-    torch.manual_seed(seed)
-    if torch.cuda.is_available():
-        torch.cuda.manual_seed(seed)
-        torch.cuda.manual_seed_all(seed)
-        # For CUDA >= 10.2, set workspace config for full determinism
-        os.environ['CUBLAS_WORKSPACE_CONFIG'] = ':4096:8'
-
-    # CuDNN deterministic settings
-    torch.backends.cudnn.deterministic = True
-    torch.backends.cudnn.benchmark = False
-
-    # Enable PyTorch deterministic algorithms (PyTorch >= 1.8)
-    if hasattr(torch, 'use_deterministic_algorithms'):
-        try:
-            torch.use_deterministic_algorithms(True)
-        except RuntimeError:
-            # Some operations don't have deterministic implementations
-            pass
 
 
 ###################################################################################################################
