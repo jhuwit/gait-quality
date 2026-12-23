@@ -129,6 +129,18 @@ def test_full_day_grid_covers_whole_days_at_the_exact_rate():
     assert grid[-1] == pd.Timestamp("2000-01-04 23:59:59.966666667")
 
 
+def test_impute_missing_survives_copy_on_write():
+    """to_numpy() may hand back a read-only view; filling it in place raises.
+
+    copy-on-write is the default from pandas 3 and opt-in before it, so this
+    fails on the pinned pandas too once the option is set.
+    """
+    with pd.option_context("mode.copy_on_write", True):
+        out = pre.impute_missing(inputs.gappy_frame(), target_fs=SLOW_FS,
+                                 max_gap_minutes=180.0)
+    assert out["x"].notna().any()
+
+
 def test_keep_longest_valid_segment(golden):
     out = pre.keep_longest_valid_segment(inputs.segmented_frame())
     assert_matches(out.to_numpy(), golden["longest_values"], "keep_longest values")
